@@ -6,11 +6,10 @@
 <title>黄金矿工</title>
 <style>
   :root {
-    --bg: #3a2412;
+    --bg: #2a180c;
     --panel: #5a3a1e;
     --text: #fff4dc;
     --gold: #ffd24a;
-    --rope: #e8d5a8;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -21,16 +20,17 @@
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 12px; padding: 16px; touch-action: none;
   }
-  h1 { font-size: 22px; letter-spacing: 3px; color: var(--gold); }
+  h1 { font-size: 22px; letter-spacing: 3px; color: var(--gold); text-shadow: 0 2px 0 rgba(0,0,0,.4); }
   .hud {
     width: 640px; max-width: 100%; display: flex; justify-content: space-between;
     background: var(--panel); border: 2px solid #7a5430; border-radius: 10px; padding: 10px 14px; font-size: 15px;
+    box-shadow: 0 4px 12px rgba(0,0,0,.35);
   }
   .stage { position: relative; width: 640px; max-width: 100%; }
   canvas {
-    background: linear-gradient(#8c5a2b, #5a351a 55%, #3a2210);
+    background: #4a2d17;
     border: 2px solid #7a5430; border-radius: 10px; image-rendering: pixelated;
-    max-width: 100%; display: block;
+    max-width: 100%; display: block; box-shadow: 0 6px 18px rgba(0,0,0,.4);
   }
   .tips { font-size: 13px; color: #e8cfa0; text-align: center; line-height: 1.7; }
   button {
@@ -57,7 +57,7 @@
   <button class="control" id="dropBtn">放钩</button>
 </div>
 <div class="tips">
-  钩爪自动左右摆动；点击“放钩”或按空格放出钩爪，抓到东西后收回。<br/>
+  钩爪自动大幅左右摆动；点击“放钩”或按空格放出钩爪，抓到东西后收回。<br/>
   大金块分值高但重、收回慢；宝石分值高且轻；石块分值低。达到目标金额进入下一关。
 </div>
 <button id="restart">重新开始 (R)</button>
@@ -75,16 +75,25 @@
 
   const W = canvas.width, H = canvas.height;
   const CLAW_X = W / 2, CLAW_Y = 64;
+  const AMP = 1.15;
 
   let state = "swing";
   let angle = 0;
-  let angleDir = 1;
+  let swingT = 0;
   let ropeLen = 0;
   let grabbed = null;
   let items = [];
   let particles = [];
+  let specks = [];
   let score = 0, level = 1, time = 60, target = 500;
   let gameOver = false, levelClear = false;
+
+  function makeSpecks() {
+    specks = Array.from({ length: 50 }, () => ({
+      x: Math.random() * W, y: 90 + Math.random() * (H - 90),
+      r: 1 + Math.random() * 2, a: 0.12 + Math.random() * 0.18
+    }));
+  }
 
   function makeItems() {
     items = [];
@@ -102,23 +111,23 @@
           x: 60 + i * ((W - 120) / row.count) + Math.random() * 30,
           y: row.y + Math.random() * 18,
           r: size / 2, type, value, speed,
-          grabbed: false
+          grabbed: false, seed: Math.random() * 10
         });
       }
     });
   }
 
   function reset() {
-    state = "swing"; angle = 0; angleDir = 1; ropeLen = 0; grabbed = null;
+    state = "swing"; angle = 0; swingT = 0; ropeLen = 0; grabbed = null;
     score = 0; level = 1; time = 60; target = 500; gameOver = false; levelClear = false;
-    makeItems();
+    makeSpecks(); makeItems();
   }
 
   function resetLevel() {
     levelClear = false;
     target = 400 + level * 150;
     time = 60;
-    makeItems();
+    makeSpecks(); makeItems();
     state = "swing"; ropeLen = 0; grabbed = null;
   }
 
@@ -129,7 +138,7 @@
   function dist(ax, ay, bx, by) { return Math.hypot(ax - bx, ay - by); }
 
   function spawnParticles(x, y, color) {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 12; i++) {
       particles.push({ x, y, vx: (Math.random() - 0.5) * 3, vy: (Math.random() - 0.5) * 3, life: 18, color });
     }
   }
@@ -149,9 +158,8 @@
     targetEl.textContent = target;
 
     if (state === "swing") {
-      angle += 0.035 * angleDir;
-      if (angle > 0.7) angleDir = -1;
-      if (angle < -0.7) angleDir = 1;
+      swingT += 0.045;
+      angle = AMP * Math.sin(swingT);
     } else if (state === "drop") {
       ropeLen += 6;
       const tipX = CLAW_X + Math.sin(angle) * ropeLen;
@@ -186,49 +194,106 @@
     particles = particles.filter(p => p.life > 0);
   }
 
+  function blobPath(it, rough) {
+    ctx.beginPath();
+    const n = 8;
+    for (let k = 0; k <= n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const rr = it.r * (1 + rough * Math.sin(a * 3 + it.seed));
+      const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      k === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  }
+
   function drawItem(it) {
     ctx.save();
     ctx.translate(it.x, it.y);
     if (it.type === "gold") {
-      ctx.fillStyle = "#f4b400";
-      ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+      blobPath(it, 0.18);
+      ctx.fillStyle = "#f4b400"; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = "#a87400"; ctx.stroke();
       ctx.fillStyle = "#ffe08a";
-      ctx.beginPath(); ctx.arc(-it.r * 0.3, -it.r * 0.3, it.r * 0.4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(-it.r * 0.3, -it.r * 0.3, it.r * 0.38, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,.35)";
+      ctx.beginPath(); ctx.arc(it.r * 0.25, -it.r * 0.4, it.r * 0.16, 0, Math.PI * 2); ctx.fill();
     } else if (it.type === "gem") {
       ctx.fillStyle = "#67d6ff";
       ctx.beginPath();
       ctx.moveTo(0, -it.r); ctx.lineTo(it.r, 0); ctx.lineTo(0, it.r); ctx.lineTo(-it.r, 0);
       ctx.closePath(); ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = "#2a9cc4"; ctx.stroke();
       ctx.fillStyle = "#d9f6ff";
       ctx.beginPath(); ctx.moveTo(0, -it.r * 0.5); ctx.lineTo(it.r * 0.4, 0); ctx.lineTo(0, it.r * 0.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,.8)";
+      ctx.fillRect(-1, -it.r - 3, 2, 6); ctx.fillRect(-it.r - 3, -1, 6, 2);
     } else {
-      ctx.fillStyle = "#8d8d8d";
-      ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+      blobPath(it, 0.22);
+      ctx.fillStyle = "#8d8d8d"; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = "#5c5c5c"; ctx.stroke();
       ctx.fillStyle = "#b5b5b5";
       ctx.beginPath(); ctx.arc(-it.r * 0.3, -it.r * 0.3, it.r * 0.35, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(0,0,0,.2)";
+      ctx.beginPath(); ctx.arc(it.r * 0.3, it.r * 0.3, it.r * 0.25, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
 
-  function render() {
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = "#ffe0b3";
-    ctx.beginPath(); ctx.arc(CLAW_X, CLAW_Y - 6, 16, 0, Math.PI * 2); ctx.fill();
+  function drawBackground() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, "#7a4a24");
+    g.addColorStop(0.55, "#5a351a");
+    g.addColorStop(1, "#331d0d");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "rgba(30,16,8,.55)";
+    for (let i = 0; i < 9; i++) {
+      const x = 30 + i * 72;
+      ctx.beginPath();
+      ctx.moveTo(x - 18, 0); ctx.lineTo(x + 18, 0); ctx.lineTo(x, 34 + (i % 3) * 10);
+      ctx.closePath(); ctx.fill();
+    }
+    specks.forEach(s => {
+      ctx.fillStyle = `rgba(255,220,170,${s.a})`;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+
+  function drawMiner() {
     ctx.fillStyle = "#d9a441";
     ctx.beginPath(); ctx.arc(CLAW_X, CLAW_Y - 12, 15, Math.PI, 0); ctx.fill();
+    ctx.fillRect(CLAW_X - 17, CLAW_Y - 13, 34, 5);
+    ctx.fillStyle = "#ffe0b3";
+    ctx.beginPath(); ctx.arc(CLAW_X, CLAW_Y - 6, 14, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#333";
     ctx.fillRect(CLAW_X - 5, CLAW_Y - 8, 3, 3);
     ctx.fillRect(CLAW_X + 2, CLAW_Y - 8, 3, 3);
+    ctx.fillStyle = "#8a5a2b";
+    ctx.fillRect(CLAW_X - 6, CLAW_Y - 2, 12, 3);
+    ctx.fillStyle = "#fff2b0";
+    ctx.beginPath(); ctx.arc(CLAW_X, CLAW_Y - 17, 4, 0, Math.PI * 2); ctx.fill();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    drawBackground();
+    drawMiner();
 
     const tipX = CLAW_X + Math.sin(angle) * ropeLen;
     const tipY = CLAW_Y + Math.cos(angle) * ropeLen;
-    ctx.strokeStyle = "#e8d5a8"; ctx.lineWidth = 3;
+    ctx.strokeStyle = "#e8d5a8"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(CLAW_X, CLAW_Y); ctx.lineTo(tipX, tipY); ctx.stroke();
+    ctx.strokeStyle = "rgba(120,80,40,.6)"; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(CLAW_X, CLAW_Y); ctx.lineTo(tipX, tipY); ctx.stroke();
 
-    ctx.strokeStyle = "#ddd"; ctx.lineWidth = 3;
+    ctx.strokeStyle = "#f0f0f0"; ctx.lineWidth = 4; ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(tipX, tipY); ctx.lineTo(tipX - 8, tipY + 12);
-    ctx.moveTo(tipX, tipY); ctx.lineTo(tipX + 8, tipY + 12);
+    ctx.moveTo(tipX, tipY); ctx.lineTo(tipX - 10, tipY + 14);
+    ctx.moveTo(tipX, tipY); ctx.lineTo(tipX + 10, tipY + 14);
+    ctx.stroke();
+    ctx.strokeStyle = "#9a9a9a"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tipX - 3, tipY); ctx.lineTo(tipX - 10, tipY + 14);
+    ctx.moveTo(tipX + 3, tipY); ctx.lineTo(tipX + 10, tipY + 14);
     ctx.stroke();
 
     items.forEach(drawItem);
@@ -255,7 +320,7 @@
   canvas.addEventListener("click", () => canvas.focus());
 
   reset();
-  loop(performance.now());
+  loop();
 })();
 </script>
 </body>
