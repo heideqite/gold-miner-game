@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>黄金矿工</title>
+<style>
+  :root {
+    --bg: #3a2412;
+    --panel: #5a3a1e;
+    --text: #fff4dc;
+    --gold: #ffd24a;
+    --rope: #e8d5a8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Courier New", monospace;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; padding: 16px; touch-action: none;
+  }
+  h1 { font-size: 22px; letter-spacing: 3px; color: var(--gold); }
+  .hud {
+    width: 640px; max-width: 100%; display: flex; justify-content: space-between;
+    background: var(--panel); border: 2px solid #7a5430; border-radius: 10px; padding: 10px 14px; font-size: 15px;
+  }
+  .stage { position: relative; width: 640px; max-width: 100%; }
+  canvas {
+    background: linear-gradient(#8c5a2b, #5a351a 55%, #3a2210);
+    border: 2px solid #7a5430; border-radius: 10px; image-rendering: pixelated;
+    max-width: 100%; display: block;
+  }
+  .tips { font-size: 13px; color: #e8cfa0; text-align: center; line-height: 1.7; }
+  button {
+    background: var(--gold); color: #3a2210; border: none; border-radius: 8px;
+    padding: 10px 18px; font-family: inherit; font-weight: bold; cursor: pointer;
+  }
+  .control {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    width: 110px; height: 46px; border-radius: 23px;
+  }
+  @media (min-width: 700px) { .control { display: none; } }
+</style>
+</head>
+<body>
+<h1>黄金矿工</h1>
+<div class="hud">
+  <span>金币：<span id="score">0</span></span>
+  <span>目标：<span id="target">500</span></span>
+  <span>关卡：<span id="level">1</span></span>
+  <span>时间：<span id="time">60</span>s</span>
+</div>
+<div class="stage">
+  <canvas id="game" width="640" height="420" tabindex="0"></canvas>
+  <button class="control" id="dropBtn">放钩</button>
+</div>
+<div class="tips">
+  钩爪自动左右摆动；点击“放钩”或按空格放出钩爪，抓到东西后收回。<br/>
+  大金块分值高但重、收回慢；宝石分值高且轻；石块分值低。达到目标金额进入下一关。
+</div>
+<button id="restart">重新开始 (R)</button>
+
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const scoreEl = document.getElementById("score");
+  const targetEl = document.getElementById("target");
+  const levelEl = document.getElementById("level");
+  const timeEl = document.getElementById("time");
+  const dropBtn = document.getElementById("dropBtn");
+  const restartBtn = document.getElementById("restart");
+
+  const W = canvas.width, H = canvas.height;
+  const CLAW_X = W / 2, CLAW_Y = 64;
+
+  let state = "swing";
+  let angle = 0;
+  let angleDir = 1;
+  let ropeLen = 0;
+  let grabbed = null;
+  let items = [];
+  let particles = [];
+  let score = 0, level = 1, time = 60, target = 500;
+  let gameOver = false, levelClear = false;
+
+  function makeItems() {
+    items = [];
+    const rows = [
+      { y: 130, count: 3 }, { y: 200, count: 3 }, { y: 280, count: 3 }, { y: 350, count: 3 }
+    ];
+    rows.forEach(row => {
+      for (let i = 0; i < row.count; i++) {
+        const roll = Math.random();
+        let type, value, size, speed;
+        if (roll < 0.45) { type = "gold"; size = 22 + Math.random() * 16; value = Math.round(size * 8); speed = 0.7; }
+        else if (roll < 0.62) { type = "gem"; size = 16; value = 180; speed = 1.4; }
+        else { type = "rock"; size = 20 + Math.random() * 12; value = Math.round(size * 2); speed = 0.5; }
+        items.push({
+          x: 60 + i * ((W - 120) / row.count) + Math.random() * 30,
+          y: row.y + Math.random() * 18,
+          r: size / 2, type, value, speed,
+          grabbed: false
+        });
+      }
+    });
+  }
+
+  function reset() {
+    state = "swing"; angle = 0; angleDir = 1; ropeLen = 0; grabbed = null;
+    score = 0; level = 1; time = 60; target = 500; gameOver = false; levelClear = false;
+    makeItems();
+  }
+
+  function resetLevel() {
+    levelClear = false;
+    target = 400 + level * 150;
+    time = 60;
+    makeItems();
+    state = "swing"; ropeLen = 0; grabbed = null;
+  }
+
+  function drop() {
+    if (state === "swing" || state === "idle") state = "drop";
+  }
+
+  function dist(ax, ay, bx, by) { return Math.hypot(ax - bx, ay - by); }
+
+  function spawnParticles(x, y, color) {
+    for (let i = 0; i < 10; i++) {
+      particles.push({ x, y, vx: (Math.random() - 0.5) * 3, vy: (Math.random() - 0.5) * 3, life: 18, color });
+    }
+  }
+
+  function update() {
+    if (gameOver) return;
+
+    time -= 1 / 60;
+    if (time <= 0) {
+      time = 0;
+      if (score >= target) { levelClear = true; level++; resetLevel(); }
+      else { gameOver = true; levelClear = false; }
+    }
+    timeEl.textContent = Math.ceil(time);
+    scoreEl.textContent = score;
+    levelEl.textContent = level;
+    targetEl.textContent = target;
+
+    if (state === "swing") {
+      angle += 0.035 * angleDir;
+      if (angle > 0.7) angleDir = -1;
+      if (angle < -0.7) angleDir = 1;
+    } else if (state === "drop") {
+      ropeLen += 6;
+      const tipX = CLAW_X + Math.sin(angle) * ropeLen;
+      const tipY = CLAW_Y + Math.cos(angle) * ropeLen;
+      for (const it of items) {
+        if (!it.grabbed && dist(tipX, tipY, it.x, it.y) < it.r + 10) {
+          it.grabbed = true; grabbed = it; state = "pull";
+          break;
+        }
+      }
+      if (ropeLen >= Math.hypot(W, H) / 1.2) state = "pull";
+    } else if (state === "pull") {
+      const pullSpeed = grabbed ? grabbed.speed : 2;
+      ropeLen -= 4.5 * pullSpeed;
+      if (grabbed) {
+        const tipX = CLAW_X + Math.sin(angle) * ropeLen;
+        const tipY = CLAW_Y + Math.cos(angle) * ropeLen;
+        grabbed.x = tipX; grabbed.y = tipY;
+      }
+      if (ropeLen <= 0) {
+        if (grabbed) {
+          score += grabbed.value;
+          spawnParticles(grabbed.x, grabbed.y, grabbed.type === "gem" ? "#9be7ff" : "#ffd24a");
+          items = items.filter(i => i !== grabbed);
+        }
+        grabbed = null; state = "swing";
+        if (score >= target) { level++; resetLevel(); }
+      }
+    }
+
+    particles.forEach(p => { p.x += p.vx; p.y += p.vy; p.life--; });
+    particles = particles.filter(p => p.life > 0);
+  }
+
+  function drawItem(it) {
+    ctx.save();
+    ctx.translate(it.x, it.y);
+    if (it.type === "gold") {
+      ctx.fillStyle = "#f4b400";
+      ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffe08a";
+      ctx.beginPath(); ctx.arc(-it.r * 0.3, -it.r * 0.3, it.r * 0.4, 0, Math.PI * 2); ctx.fill();
+    } else if (it.type === "gem") {
+      ctx.fillStyle = "#67d6ff";
+      ctx.beginPath();
+      ctx.moveTo(0, -it.r); ctx.lineTo(it.r, 0); ctx.lineTo(0, it.r); ctx.lineTo(-it.r, 0);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#d9f6ff";
+      ctx.beginPath(); ctx.moveTo(0, -it.r * 0.5); ctx.lineTo(it.r * 0.4, 0); ctx.lineTo(0, it.r * 0.5); ctx.closePath(); ctx.fill();
+    } else {
+      ctx.fillStyle = "#8d8d8d";
+      ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#b5b5b5";
+      ctx.beginPath(); ctx.arc(-it.r * 0.3, -it.r * 0.3, it.r * 0.35, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#ffe0b3";
+    ctx.beginPath(); ctx.arc(CLAW_X, CLAW_Y - 6, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#d9a441";
+    ctx.beginPath(); ctx.arc(CLAW_X, CLAW_Y - 12, 15, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = "#333";
+    ctx.fillRect(CLAW_X - 5, CLAW_Y - 8, 3, 3);
+    ctx.fillRect(CLAW_X + 2, CLAW_Y - 8, 3, 3);
+
+    const tipX = CLAW_X + Math.sin(angle) * ropeLen;
+    const tipY = CLAW_Y + Math.cos(angle) * ropeLen;
+    ctx.strokeStyle = "#e8d5a8"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(CLAW_X, CLAW_Y); ctx.lineTo(tipX, tipY); ctx.stroke();
+
+    ctx.strokeStyle = "#ddd"; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY); ctx.lineTo(tipX - 8, tipY + 12);
+    ctx.moveTo(tipX, tipY); ctx.lineTo(tipX + 8, tipY + 12);
+    ctx.stroke();
+
+    items.forEach(drawItem);
+    particles.forEach(p => { ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 3, 3); });
+
+    if (gameOver) {
+      ctx.fillStyle = "rgba(0,0,0,.65)"; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#fff"; ctx.textAlign = "center";
+      ctx.font = "bold 26px Courier New";
+      ctx.fillText(levelClear ? "过关！" : "游戏结束", W / 2, H / 2 - 10);
+      ctx.font = "15px Courier New";
+      ctx.fillText("金币：" + score + " / 目标 " + target + "  按 R 重新开始", W / 2, H / 2 + 20);
+    }
+  }
+
+  function loop() { update(); render(); requestAnimationFrame(loop); }
+
+  document.addEventListener("keydown", e => {
+    if (e.key === " ") { e.preventDefault(); drop(); }
+    if (e.key.toLowerCase() === "r") reset();
+  });
+  dropBtn.addEventListener("pointerdown", e => { e.preventDefault(); canvas.focus(); drop(); });
+  restartBtn.addEventListener("click", reset);
+  canvas.addEventListener("click", () => canvas.focus());
+
+  reset();
+  loop(performance.now());
+})();
+</script>
+</body>
+</html>
